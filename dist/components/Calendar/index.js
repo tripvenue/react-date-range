@@ -11,7 +11,6 @@ var _Month = _interopRequireDefault(require("../Month"));
 var _DateInput = _interopRequireDefault(require("../DateInput"));
 var _utils = require("../../utils");
 var _classnames = _interopRequireDefault(require("classnames"));
-var _reactList = _interopRequireDefault(require("react-list"));
 var _shallowEqual = require("shallow-equal");
 var _dateFns = require("date-fns");
 var _enUS = require("date-fns/locale/en-US");
@@ -47,10 +46,10 @@ class Calendar extends _react.PureComponent {
         return;
       }
       const targetMonthIndex = (0, _dateFns.differenceInCalendarMonths)(date, props.minDate, _this.dateOptions);
-      const visibleMonths = _this.list.getVisibleRange();
+      const visibleMonths = _this.getVisibleRange();
       if (preventUnnecessary && visibleMonths.includes(targetMonthIndex)) return;
       _this.isFirstRender = true;
-      _this.list.scrollTo(targetMonthIndex);
+      _this.scrollToMonth(targetMonthIndex);
       _this.setState({
         focusedDate: date
       });
@@ -59,7 +58,7 @@ class Calendar extends _react.PureComponent {
       let props = arguments.length > 0 && arguments[0] !== undefined ? arguments[0] : _this.props;
       const newProps = props.scroll.enabled ? {
         ...props,
-        months: _this.list.getVisibleRange().length
+        months: _this.getVisibleRange().length
       } : props;
       const newFocus = (0, _utils.calcFocusDate)(_this.state.focusedDate, newProps);
       _this.focusToDate(newFocus, newProps);
@@ -114,7 +113,7 @@ class Calendar extends _react.PureComponent {
       const {
         isFirstRender
       } = this;
-      const visibleMonths = this.list.getVisibleRange();
+      const visibleMonths = this.getVisibleRange();
       // prevent scroll jump with wrong visible value
       if (visibleMonths[0] === undefined) return;
       const visibleMonth = (0, _dateFns.addMonths)(minDate, visibleMonths[0] || 0);
@@ -324,6 +323,45 @@ class Calendar extends _react.PureComponent {
       const isLongMonth = (0, _dateFns.differenceInDays)(end, start, this.dateOptions) + 1 > 7 * 5;
       return isLongMonth ? scrollArea.longMonthHeight : scrollArea.monthHeight;
     });
+    _defineProperty(this, "getMonthCount", () => {
+      const {
+        minDate,
+        maxDate
+      } = this.props;
+      return (0, _dateFns.differenceInCalendarMonths)((0, _dateFns.endOfMonth)(maxDate), (0, _dateFns.addDays)((0, _dateFns.startOfMonth)(minDate), -1), this.dateOptions);
+    });
+    _defineProperty(this, "getMonthOffset", index => {
+      let offset = 0;
+      for (let i = 0; i < index; i++) offset += this.estimateMonthSize(i);
+      return offset;
+    });
+    // Replicates react-list's getVisibleRange(): returns [firstVisibleIndex, lastVisibleIndex].
+    _defineProperty(this, "getVisibleRange", () => {
+      const container = this.scrollContainer;
+      if (!container) return [];
+      const isVertical = this.props.direction === 'vertical';
+      const viewStart = isVertical ? container.scrollTop : container.scrollLeft;
+      const viewEnd = viewStart + (isVertical ? container.clientHeight : container.clientWidth);
+      const monthCount = this.getMonthCount();
+      let first;
+      let last;
+      let cursor = 0;
+      for (let i = 0; i < monthCount; i++) {
+        const size = this.estimateMonthSize(i);
+        const itemEnd = cursor + size;
+        if (first == null && itemEnd > viewStart) first = i;
+        if (first != null && cursor < viewEnd) last = i;
+        cursor = itemEnd;
+      }
+      return [first, last];
+    });
+    // Replicates react-list's scrollTo(index): aligns the indexed month to viewport start.
+    _defineProperty(this, "scrollToMonth", index => {
+      const container = this.scrollContainer;
+      if (!container) return;
+      const offset = this.getMonthOffset(index);
+      if (this.props.direction === 'vertical') container.scrollTop = offset;else container.scrollLeft = offset;
+    });
     this.dateOptions = {
       locale: _props.locale
     };
@@ -377,7 +415,7 @@ class Calendar extends _react.PureComponent {
   }
   componentDidMount() {
     if (this.props.scroll.enabled) {
-      // prevent react-list's initial render focus problem
+      // Defer initial focus until the scroll container is mounted so scrollTop applies.
       setTimeout(() => this.focusToDate(this.state.focusedDate));
     }
   }
@@ -466,41 +504,36 @@ class Calendar extends _react.PureComponent {
         width: scrollArea.calendarWidth + 11,
         height: scrollArea.calendarHeight + 11
       },
+      ref: target => this.scrollContainer = target,
       onScroll: this.handleScroll
-    }, /*#__PURE__*/_react.default.createElement(_reactList.default, {
-      length: (0, _dateFns.differenceInCalendarMonths)((0, _dateFns.endOfMonth)(maxDate), (0, _dateFns.addDays)((0, _dateFns.startOfMonth)(minDate), -1), this.dateOptions),
-      treshold: 500,
-      type: "variable",
-      ref: target => this.list = target,
-      itemSizeEstimator: this.estimateMonthSize,
-      axis: isVertical ? 'y' : 'x',
-      itemRenderer: (index, key) => {
-        const monthStep = (0, _dateFns.addMonths)(minDate, index);
-        return /*#__PURE__*/_react.default.createElement(_Month.default, _extends({}, this.props, {
-          onPreviewChange: onPreviewChange || this.updatePreview,
-          preview: preview || this.state.preview,
-          ranges: ranges,
-          key: key,
-          drag: this.state.drag,
-          dateOptions: this.dateOptions,
-          disabledDates: disabledDates,
-          disabledDay: disabledDay,
-          month: monthStep,
-          onDragSelectionStart: this.onDragSelectionStart,
-          onDragSelectionEnd: this.onDragSelectionEnd,
-          onDragSelectionMove: this.onDragSelectionMove,
-          onMouseLeave: () => onPreviewChange && onPreviewChange(),
-          styles: this.styles,
-          style: isVertical ? {
-            height: this.estimateMonthSize(index)
-          } : {
-            height: scrollArea.monthHeight,
-            width: this.estimateMonthSize(index)
-          },
-          showMonthName: true,
-          showWeekDays: !isVertical
-        }));
-      }
+    }, Array.from({
+      length: this.getMonthCount()
+    }, (_, index) => {
+      const monthStep = (0, _dateFns.addMonths)(minDate, index);
+      return /*#__PURE__*/_react.default.createElement(_Month.default, _extends({}, this.props, {
+        onPreviewChange: onPreviewChange || this.updatePreview,
+        preview: preview || this.state.preview,
+        ranges: ranges,
+        key: index,
+        drag: this.state.drag,
+        dateOptions: this.dateOptions,
+        disabledDates: disabledDates,
+        disabledDay: disabledDay,
+        month: monthStep,
+        onDragSelectionStart: this.onDragSelectionStart,
+        onDragSelectionEnd: this.onDragSelectionEnd,
+        onDragSelectionMove: this.onDragSelectionMove,
+        onMouseLeave: () => onPreviewChange && onPreviewChange(),
+        styles: this.styles,
+        style: isVertical ? {
+          height: this.estimateMonthSize(index)
+        } : {
+          height: scrollArea.monthHeight,
+          width: this.estimateMonthSize(index)
+        },
+        showMonthName: true,
+        showWeekDays: !isVertical
+      }));
     }))) : /*#__PURE__*/_react.default.createElement("div", {
       className: (0, _classnames.default)(this.styles.months, isVertical ? this.styles.monthsVertical : this.styles.monthsHorizontal)
     }, new Array(this.props.months).fill(null).map((_, i) => {

@@ -5,7 +5,6 @@ import Month from '../Month';
 import DateInput from '../DateInput';
 import { calcFocusDate, generateStyles, getMonthDisplayRange } from '../../utils';
 import classnames from 'classnames';
-import ReactList from 'react-list';
 import { shallowEqualObjects } from 'shallow-equal';
 import {
   addMonths,
@@ -90,17 +89,17 @@ class Calendar extends PureComponent {
       return;
     }
     const targetMonthIndex = differenceInCalendarMonths(date, props.minDate, this.dateOptions);
-    const visibleMonths = this.list.getVisibleRange();
+    const visibleMonths = this.getVisibleRange();
     if (preventUnnecessary && visibleMonths.includes(targetMonthIndex)) return;
     this.isFirstRender = true;
-    this.list.scrollTo(targetMonthIndex);
+    this.scrollToMonth(targetMonthIndex);
     this.setState({ focusedDate: date });
   };
   updateShownDate = (props = this.props) => {
     const newProps = props.scroll.enabled
       ? {
         ...props,
-        months: this.list.getVisibleRange().length,
+        months: this.getVisibleRange().length,
       }
       : props;
     const newFocus = calcFocusDate(this.state.focusedDate, newProps);
@@ -120,7 +119,7 @@ class Calendar extends PureComponent {
   };
   componentDidMount() {
     if (this.props.scroll.enabled) {
-      // prevent react-list's initial render focus problem
+      // Defer initial focus until the scroll container is mounted so scrollTop applies.
       setTimeout(() => this.focusToDate(this.state.focusedDate));
     }
   }
@@ -174,7 +173,7 @@ class Calendar extends PureComponent {
     const { focusedDate } = this.state;
     const { isFirstRender } = this;
 
-    const visibleMonths = this.list.getVisibleRange();
+    const visibleMonths = this.getVisibleRange();
     // prevent scroll jump with wrong visible value
     if (visibleMonths[0] === undefined) return;
     const visibleMonth = addMonths(minDate, visibleMonths[0] || 0);
@@ -396,6 +395,47 @@ class Calendar extends PureComponent {
     const isLongMonth = differenceInDays(end, start, this.dateOptions) + 1 > 7 * 5;
     return isLongMonth ? scrollArea.longMonthHeight : scrollArea.monthHeight;
   };
+  getMonthCount = () => {
+    const { minDate, maxDate } = this.props;
+    return differenceInCalendarMonths(
+      endOfMonth(maxDate),
+      addDays(startOfMonth(minDate), -1),
+      this.dateOptions
+    );
+  };
+  getMonthOffset = index => {
+    let offset = 0;
+    for (let i = 0; i < index; i++) offset += this.estimateMonthSize(i);
+    return offset;
+  };
+  // Replicates react-list's getVisibleRange(): returns [firstVisibleIndex, lastVisibleIndex].
+  getVisibleRange = () => {
+    const container = this.scrollContainer;
+    if (!container) return [];
+    const isVertical = this.props.direction === 'vertical';
+    const viewStart = isVertical ? container.scrollTop : container.scrollLeft;
+    const viewEnd = viewStart + (isVertical ? container.clientHeight : container.clientWidth);
+    const monthCount = this.getMonthCount();
+    let first;
+    let last;
+    let cursor = 0;
+    for (let i = 0; i < monthCount; i++) {
+      const size = this.estimateMonthSize(i);
+      const itemEnd = cursor + size;
+      if (first == null && itemEnd > viewStart) first = i;
+      if (first != null && cursor < viewEnd) last = i;
+      cursor = itemEnd;
+    }
+    return [first, last];
+  };
+  // Replicates react-list's scrollTo(index): aligns the indexed month to viewport start.
+  scrollToMonth = index => {
+    const container = this.scrollContainer;
+    if (!container) return;
+    const offset = this.getMonthOffset(index);
+    if (this.props.direction === 'vertical') container.scrollTop = offset;
+    else container.scrollLeft = offset;
+  };
   render() {
     const {
       showDateDisplay,
@@ -442,48 +482,37 @@ class Calendar extends PureComponent {
                 width: scrollArea.calendarWidth + 11,
                 height: scrollArea.calendarHeight + 11,
               }}
+              ref={target => (this.scrollContainer = target)}
               onScroll={this.handleScroll}>
-              <ReactList
-                length={differenceInCalendarMonths(
-                  endOfMonth(maxDate),
-                  addDays(startOfMonth(minDate), -1),
-                  this.dateOptions
-                )}
-                treshold={500}
-                type="variable"
-                ref={target => (this.list = target)}
-                itemSizeEstimator={this.estimateMonthSize}
-                axis={isVertical ? 'y' : 'x'}
-                itemRenderer={(index, key) => {
-                  const monthStep = addMonths(minDate, index);
-                  return (
-                    <Month
-                      {...this.props}
-                      onPreviewChange={onPreviewChange || this.updatePreview}
-                      preview={preview || this.state.preview}
-                      ranges={ranges}
-                      key={key}
-                      drag={this.state.drag}
-                      dateOptions={this.dateOptions}
-                      disabledDates={disabledDates}
-                      disabledDay={disabledDay}
-                      month={monthStep}
-                      onDragSelectionStart={this.onDragSelectionStart}
-                      onDragSelectionEnd={this.onDragSelectionEnd}
-                      onDragSelectionMove={this.onDragSelectionMove}
-                      onMouseLeave={() => onPreviewChange && onPreviewChange()}
-                      styles={this.styles}
-                      style={
-                        isVertical
-                          ? { height: this.estimateMonthSize(index) }
-                          : { height: scrollArea.monthHeight, width: this.estimateMonthSize(index) }
-                      }
-                      showMonthName
-                      showWeekDays={!isVertical}
-                    />
-                  );
-                }}
-              />
+              {Array.from({ length: this.getMonthCount() }, (_, index) => {
+                const monthStep = addMonths(minDate, index);
+                return (
+                  <Month
+                    {...this.props}
+                    onPreviewChange={onPreviewChange || this.updatePreview}
+                    preview={preview || this.state.preview}
+                    ranges={ranges}
+                    key={index}
+                    drag={this.state.drag}
+                    dateOptions={this.dateOptions}
+                    disabledDates={disabledDates}
+                    disabledDay={disabledDay}
+                    month={monthStep}
+                    onDragSelectionStart={this.onDragSelectionStart}
+                    onDragSelectionEnd={this.onDragSelectionEnd}
+                    onDragSelectionMove={this.onDragSelectionMove}
+                    onMouseLeave={() => onPreviewChange && onPreviewChange()}
+                    styles={this.styles}
+                    style={
+                      isVertical
+                        ? { height: this.estimateMonthSize(index) }
+                        : { height: scrollArea.monthHeight, width: this.estimateMonthSize(index) }
+                    }
+                    showMonthName
+                    showWeekDays={!isVertical}
+                  />
+                );
+              })}
             </div>
           </div>
         ) : (
